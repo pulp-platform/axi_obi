@@ -6,9 +6,12 @@
 // Flip=1: one random codeword bit of the relOBI request and of the relAXI B/R is flipped every
 // cycle; the plain outputs must not change. A flipped data bit reaches one domain uncorrected
 // (rel_decode_domains) and is voted out later, so tmr_mm is expected and only checked at Flip=0.
+// Inject=1: faults are injected into the DUT from outside (a Questa do file), the fault counters
+// are only reported.
 module tb_relobi_to_relaxi #(
   parameter int unsigned Cycles = 200000,
-  parameter bit          Flip   = 1'b0
+  parameter bit          Flip   = 1'b0,
+  parameter bit          Inject = 1'b0
 );
   localparam obi_pkg::obi_cfg_t MgrCfg = '{
     UseRReady: 1'b0, CombGnt: 1'b0, AddrWidth: 32, DataWidth: 32, IdWidth: 1,
@@ -72,6 +75,8 @@ module tb_relobi_to_relaxi #(
   assign rel_obi_req_f = rel_obi_req ^ req_mask;
   assign rel_axi_rsp_f = rel_axi_rsp ^ rsp_mask;
   int unsigned n_flip_a, n_flip_rsp, n_ce, n_ue, n_mm;
+  // Codewords the DUT passes unchanged (wdata and rdata) are decoded only at the receivers in the tb
+  int unsigned n_rx_ce, n_rx_ue;
   always @(negedge clk) begin
     req_mask = '0;
     rsp_mask = '0;
@@ -92,6 +97,8 @@ module tb_relobi_to_relaxi #(
     if (rst_n) begin
       n_ce += fault.ecc_ce;
       n_ue += fault.ecc_ue;
+      n_rx_ce += codec_ce + enc_fault[0];
+      n_rx_ue += codec_ue + enc_fault[1];
       n_mm += fault.tmr_mm;
     end
   end
@@ -172,9 +179,11 @@ module tb_relobi_to_relaxi #(
     repeat (Cycles) @(posedge clk);
     $display("relobi_to_relaxi Flip=%0d: gnt %0d rsp %0d aw %0d ar %0d b %0d r %0d mismatches %0d",
              Flip, n_gnt, n_rsp, aw_cnt, ar_cnt, b_cnt, r_cnt, n_err);
-    $display("relobi_to_relaxi faults: ce %0d ue %0d tmr_mm %0d flips %0d", n_ce, n_ue, n_mm, n_flip_a);
-    if (n_err == 0 && n_gnt > 1000 && n_ue == 0 &&
-        (Flip ? n_ce > 0 : n_ce == 0 && n_mm == 0))
+    $display("relobi_to_relaxi faults: ce %0d ue %0d tmr_mm %0d flips %0d, at the receivers ce %0d ue %0d",
+             n_ce, n_ue, n_mm, n_flip_a, n_rx_ce, n_rx_ue);
+    if (n_err == 0 && n_gnt > 1000 &&
+        (Inject || (n_ue == 0 && n_rx_ue == 0 &&
+                    (Flip ? n_ce > 0 : n_ce == 0 && n_mm == 0 && n_rx_ce == 0))))
       $display("relobi_to_relaxi PASS");
     else
       $display("relobi_to_relaxi FAIL");

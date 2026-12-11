@@ -5,6 +5,7 @@
 # Questa flow for the testbenches in test/:
 #   make compile
 #   make sim TB=tb_relobi_to_relaxi SEED=1 FLIP=1
+#   make sim TB=tb_relaxi_to_relobi SEED=1 FLIP=1
 
 BENDER ?= bender
 VSIM   ?= vsim
@@ -15,6 +16,8 @@ SEED   ?= 1
 FLIP   ?= 0
 
 LOG := $(TB)_flip$(FLIP)_seed$(SEED).log
+# Prefix of the result lines of TB
+DUT := $(patsubst tb_%,%,$(TB))
 
 .PHONY: compile sim clean
 
@@ -32,8 +35,8 @@ sim:
 	cd $(BUILD) && $(VSIM) -c -64 -sv_seed $(SEED) -voptargs=+acc -G/$(TB)/Flip=$(FLIP) \
 		-suppress 3009 -suppress 8386 -suppress 13314 $(TB) -do "run -all; quit -f" -l $(LOG) \
 		> /dev/null
-	@grep -E '^# (relobi_to_relaxi|\*\* (Error|Fatal))' $(BUILD)/$(LOG) | head -20
-	@grep -q 'relobi_to_relaxi PASS' $(BUILD)/$(LOG)
+	@grep -E '^# ($(DUT)|\*\* (Error|Fatal))' $(BUILD)/$(LOG) | head -20
+	@grep -q '$(DUT) PASS' $(BUILD)/$(LOG)
 
 clean:
 	rm -rf $(BUILD)

@@ -18,6 +18,9 @@ sources:
   - src/axi_to_obi.sv
   - src/obi_to_axi.sv
   - src/relobi_to_relaxi.sv
+  - src/rel_raw_obi_mux.sv
+  - src/relaxi_to_relobi.sv
   - target: axi_obi_test
     files:
       - test/tb_relobi_to_relaxi.sv
+      - test/tb_relaxi_to_relobi.sv
