@@ -8,11 +8,16 @@ package:
     - "Michael Rogenmoser <michaero@iis.ee.ethz.ch>"
 
 dependencies:
-  axi:          { git: "https://github.com/pulp-platform/axi.git",          version: 0.39.8 }
-  obi:          { git: "https://github.com/pulp-platform/obi.git",          version: 0.1.7  }
-  common_cells: { git: "https://github.com/pulp-platform/common_cells.git", version: 1.38.0 }
+  axi:              { git: "https://github.com/pulp-platform/axi.git",              version: 0.39.11 }
+  obi:              { git: "https://github.com/pulp-platform/obi.git",              rev: 82508226b717fa8c4d14bd6bd608df49e35c4202 } # dcamma/obi, relOBI
+  common_cells:     { git: "https://github.com/pulp-platform/common_cells.git",     version: 1.40.0 }
+  redundancy_cells: { git: "https://github.com/pulp-platform/redundancy_cells.git", rev: dora } # hsiao_ecc as in rel_dora_interco
+  rel_dora_interco: { path: "../rel_dora_interco" } # relAXI, relato branch, in development
 
 sources:
-  - src/axi_to_detailed_mem_user.sv
   - src/axi_to_obi.sv
   - src/obi_to_axi.sv
+  - src/relobi_to_relaxi.sv
+  - target: axi_obi_test
+    files:
+      - test/tb_relobi_to_relaxi.sv
