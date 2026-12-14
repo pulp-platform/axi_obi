@@ -59,10 +59,10 @@ packages:
     - common_cells
     - common_verification
   rel_dora_interco:
-    revision: null
+    revision: 3b39fb957723d17db3bf2373a55897dddda258a7
     version: null
     source:
-      Path: /scratch/chenwu/dora/working_dir/rel_dora_interco
+      Git: https://iis-git.ee.ethz.ch/dora/rel_dora_interco.git
     dependencies:
     - axi
     - common_cells

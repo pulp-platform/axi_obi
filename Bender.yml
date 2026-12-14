@@ -12,7 +12,7 @@ dependencies:
   obi:              { git: "https://github.com/pulp-platform/obi.git",              rev: 82508226b717fa8c4d14bd6bd608df49e35c4202 } # dcamma/obi, relOBI
   common_cells:     { git: "https://github.com/pulp-platform/common_cells.git",     version: 1.40.0 }
   redundancy_cells: { git: "https://github.com/pulp-platform/redundancy_cells.git", rev: dora } # hsiao_ecc as in rel_dora_interco
-  rel_dora_interco: { path: "../rel_dora_interco" } # relAXI, relato branch, in development
+  rel_dora_interco: { git: "https://iis-git.ee.ethz.ch/dora/rel_dora_interco.git", rev: relato } # relAXI, as in dora
 
 sources:
   - src/axi_to_obi.sv
