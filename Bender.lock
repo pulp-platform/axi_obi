@@ -30,7 +30,7 @@ packages:
       Git: https://github.com/pulp-platform/common_verification.git
     dependencies: []
   obi:
-    revision: 8526970c8e4e7bff4cd09308fe61d368268e16e8
+    revision: 777bbb9d7f423f8ac441e30534adcc7e73ff8e68
     version: null
     source:
       Git: https://github.com/pulp-platform/obi.git

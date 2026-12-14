@@ -9,7 +9,7 @@ package:
 
 dependencies:
   axi:              { git: "https://github.com/pulp-platform/axi.git",              version: 0.39.11 }
-  obi:              { git: "https://github.com/pulp-platform/obi.git",              rev: 8526970c8e4e7bff4cd09308fe61d368268e16e8 } # chenwu/relobirelaxi: dcamma/obi (relOBI) with obi_vip
+  obi:              { git: "https://github.com/pulp-platform/obi.git",              rev: dora }
   common_cells:     { git: "https://github.com/pulp-platform/common_cells.git",     version: 1.40.0 }
   redundancy_cells: { git: "https://github.com/pulp-platform/redundancy_cells.git", rev: dora } # hsiao_ecc as in rel_dora_interco
   rel_dora_interco: { git: "https://iis-git.ee.ethz.ch/dora/rel_dora_interco.git", rev: relato } # relAXI, as in dora
