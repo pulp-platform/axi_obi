@@ -30,7 +30,7 @@ packages:
       Git: https://github.com/pulp-platform/common_verification.git
     dependencies: []
   obi:
-    revision: 82508226b717fa8c4d14bd6bd608df49e35c4202
+    revision: 8526970c8e4e7bff4cd09308fe61d368268e16e8
     version: null
     source:
       Git: https://github.com/pulp-platform/obi.git
@@ -39,7 +39,7 @@ packages:
     - common_verification
     - redundancy_cells
   redundancy_cells:
-    revision: 40d8c67c078664c80ea95de6cc16f27f39f243e1
+    revision: 7aed14a90cb3f023ab514fac960cf40d8b7fe57b
     version: null
     source:
       Git: https://github.com/pulp-platform/redundancy_cells.git
