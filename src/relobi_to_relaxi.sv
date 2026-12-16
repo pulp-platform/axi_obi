@@ -48,8 +48,10 @@ module relobi_to_relaxi #(
                                                  logic [AxiIdWidth-1:0], logic [AxiUserWidth-1:0]),
   parameter type r_chan_t  = `AXI_DECL_R_CHAN_T(logic [ObiCfg.DataWidth-1:0],
                                                 logic [AxiIdWidth-1:0], logic [AxiUserWidth-1:0]),
-  parameter type rel_req_t = `REL_AXI_REQ_T(aw_chan_t, w_chan_t, ar_chan_t),
-  parameter type rel_rsp_t = `REL_AXI_RESP_T(b_chan_t, r_chan_t)
+  parameter rel_pkg::axi_layout_t Layout = rel_pkg::axi_layout(ObiCfg.AddrWidth, AxiIdWidth,
+                                                               ObiCfg.DataWidth, AxiUserWidth),
+  parameter type rel_req_t = `REL_AXI_REQ_T(Layout),
+  parameter type rel_rsp_t = `REL_AXI_RESP_T(Layout)
 ) (
   input  logic            clk_i,
   input  logic            rst_ni,
@@ -119,7 +121,7 @@ module relobi_to_relaxi #(
   addr_t           [2:0] addr;
   rel_pkg::fault_t       addr_fault;
   rel_port_rx #(
-    .DataWidth(ObiCfg.AddrWidth)
+    .Layout(rel_pkg::vec(ObiCfg.AddrWidth))
   ) i_addr_rx (
     .cw_i          (obi_req_i.a.addr),
     .data_o        (addr),
@@ -131,7 +133,7 @@ module relobi_to_relaxi #(
   b_chan_t                   [2:0] b;
   rel_pkg::fault_t                 b_fault;
   rel_port_rx #(
-    .DataWidth($bits(b_chan_t))
+    .Layout(Layout.b)
   ) i_b_rx (
     .cw_i          (axi_rsp_i.b),
     .data_o        (b_bits),
@@ -145,7 +147,8 @@ module relobi_to_relaxi #(
     .T        (r_chan_t),
     .CodeT    (tr_r_chan_t),
     .Read     (1'b1),
-    .DataWidth(ObiCfg.DataWidth)
+    .DataWidth(ObiCfg.DataWidth),
+    .Layout   (Layout.r)
   ) i_r_rx (
     .cw_i          (axi_rsp_i.r),
     .data_o        (r),
@@ -330,7 +333,7 @@ module relobi_to_relaxi #(
 
   rel_pkg::fault_t aw_fault, w_fault, ar_fault;
   rel_port_tx #(
-    .DataWidth($bits(aw_chan_t))
+    .Layout(Layout.aw)
   ) i_aw_tx (
     .data_i (aw),
     .cw_o   (axi_req_o.aw),
@@ -340,14 +343,15 @@ module relobi_to_relaxi #(
     .T        (w_chan_t),
     .CodeT    (tr_w_chan_t),
     .Read     (1'b0),
-    .DataWidth(ObiCfg.DataWidth)
+    .DataWidth(ObiCfg.DataWidth),
+    .Layout   (Layout.w)
   ) i_w_tx (
     .data_i (w),
     .cw_o   (axi_req_o.w),
     .fault_o(w_fault)
   );
   rel_port_tx #(
-    .DataWidth($bits(ar_chan_t))
+    .Layout(Layout.ar)
   ) i_ar_tx (
     .data_i (ar),
     .cw_o   (axi_req_o.ar),

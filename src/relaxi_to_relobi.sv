@@ -53,8 +53,10 @@ module relaxi_to_relobi #(
                                                  logic [AxiIdWidth-1:0], logic [AxiUserWidth-1:0]),
   parameter type r_chan_t  = `AXI_DECL_R_CHAN_T(logic [ObiCfg.DataWidth-1:0],
                                                 logic [AxiIdWidth-1:0], logic [AxiUserWidth-1:0]),
-  parameter type rel_req_t = `REL_AXI_REQ_T(aw_chan_t, w_chan_t, ar_chan_t),
-  parameter type rel_rsp_t = `REL_AXI_RESP_T(b_chan_t, r_chan_t)
+  parameter rel_pkg::axi_layout_t Layout = rel_pkg::axi_layout(ObiCfg.AddrWidth, AxiIdWidth,
+                                                               ObiCfg.DataWidth, AxiUserWidth),
+  parameter type rel_req_t = `REL_AXI_REQ_T(Layout),
+  parameter type rel_rsp_t = `REL_AXI_RESP_T(Layout)
 ) (
   input  logic            clk_i,
   input  logic            rst_ni,
@@ -788,7 +790,7 @@ module relaxi_to_relobi #(
   end
 
   rel_port_tx #(
-    .DataWidth(ObiCfg.AddrWidth)
+    .Layout(rel_pkg::vec(ObiCfg.AddrWidth))
   ) i_addr_tx (
     .data_i (obi_addr),
     .cw_o   (obi_req_o.a.addr),
