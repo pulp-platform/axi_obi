@@ -59,7 +59,7 @@ packages:
     - common_cells
     - common_verification
   rel_dora_interco:
-    revision: 3b39fb957723d17db3bf2373a55897dddda258a7
+    revision: 329b49bcfbbedab72528aedb94f7c2393e4f438d
     version: null
     source:
       Git: https://iis-git.ee.ethz.ch/dora/rel_dora_interco.git
