@@ -35,8 +35,9 @@ module tb_relobi_to_relaxi #(
     .ObiCfg(Cfg), .obi_req_t(obi_req_t), .obi_rsp_t(obi_rsp_t),
     .axi_req_t(axi_req_t), .axi_rsp_t(axi_resp_t), .MaxRequests(2)
   ) i_ref (
-    .clk_i(clk), .rst_ni(rst_n), .obi_req_i(req), .obi_rsp_o(rsp_ref),
-    .axi_req_o(axi_ref), .axi_rsp_i(axi_rsp));
+    .clk_i(clk), .rst_ni(rst_n), .obi_req_i(req), .obi_rsp_o(rsp_ref), .user_i('0),
+    .axi_req_o(axi_ref), .axi_rsp_i(axi_rsp), .axi_rsp_channel_sel(), .axi_rsp_b_user_o(),
+    .axi_rsp_r_user_o(), .obi_rsp_user_i('0));
 
   relobi_req_t rel_obi_req, rel_obi_req_f;
   relobi_rsp_t rel_obi_rsp;

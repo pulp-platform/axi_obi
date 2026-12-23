@@ -3,34 +3,40 @@
 // SPDX-License-Identifier: SHL-0.51
 
 // Michael Rogenmoser <michaero@iis.ee.ethz.ch>
-// Thomas Benz <tbenz@iis.ee.ethz.ch>
 
-`include "common_cells/registers.svh"
-
-/// AXI4 to OBI, trimmed from axi_obi axi_to_obi and axi_to_detailed_mem_user (205c9bb)
-/// to the dora host port: AXI as wide as OBI (one bank), INCR bursts, no ATOPs,
-/// no OBI optional signals, no OBI rready, OBI aid and AXI response user tied to 0.
-/// Reads and writes are split, each burst is cut into single-beat OBI requests,
-/// and the two OBI streams are muxed onto the OBI port.
 module axi_to_obi #(
-  /// The configuration of the OBI port (output port).
-  parameter obi_pkg::obi_cfg_t ObiCfg       = obi_pkg::ObiDefaultConfig,
+  /// The configuration of the OBI port (input port).
+  parameter obi_pkg::obi_cfg_t ObiCfg      = obi_pkg::ObiDefaultConfig,
   /// The request struct of the OBI port
-  parameter type               obi_req_t    = logic,
+  parameter type               obi_req_t = logic,
   /// The response struct of the OBI port
-  parameter type               obi_rsp_t    = logic,
+  parameter type               obi_rsp_t = logic,
   /// The A struct of the OBI port
   parameter type               obi_a_chan_t = logic,
   /// The R struct of the OBI port
   parameter type               obi_r_chan_t = logic,
+  /// AXI Address Width
+  parameter int unsigned       AxiAddrWidth = ObiCfg.AddrWidth,
+  /// AXI Data Width
+  parameter int unsigned       AxiDataWidth = ObiCfg.DataWidth,
   /// AXI ID Width
   parameter int unsigned       AxiIdWidth   = 0,
-  /// Maximum number of outstanding requests per direction
-  parameter int unsigned       MaxTrans     = 0,
+  /// AXI User Width
+  parameter int unsigned       AxiUserWidth = 0,
+
+  parameter int unsigned       MaxTrans = 0,
   /// The request struct of the AXI port
-  parameter type               axi_req_t    = logic,
+  parameter type               axi_req_t = logic,
   /// The response struct of the AXI port
-  parameter type               axi_rsp_t    = logic
+  parameter type               axi_rsp_t = logic,
+  // Dependent Parameters, *DO NOT OVERWRITE*
+  parameter int unsigned       NumBanks = AxiDataWidth/ObiCfg.DataWidth,
+  parameter int unsigned       AUserWidthAdjusted = ObiCfg.OptionalCfg.AUserWidth ?
+                                                    ObiCfg.OptionalCfg.AUserWidth : 1,
+  parameter int unsigned       WUserWidthAdjusted = ObiCfg.OptionalCfg.WUserWidth ?
+                                                    ObiCfg.OptionalCfg.WUserWidth : 1,
+  parameter int unsigned       RUserWidthAdjusted = ObiCfg.OptionalCfg.RUserWidth ?
+                                                    ObiCfg.OptionalCfg.RUserWidth : 1
 ) (
   input  logic     clk_i,
   input  logic     rst_ni,
@@ -40,51 +46,72 @@ module axi_to_obi #(
   output axi_rsp_t axi_rsp_o,
 
   output obi_req_t obi_req_o,
-  input  obi_rsp_t obi_rsp_i
+  input  obi_rsp_t obi_rsp_i,
+
+  // Combinatorial request user assignment signals. If not used, assign '0 to *_i.
+  output logic [NumBanks-1:0][        AxiIdWidth-1:0] req_aw_id_o,
+  output logic [NumBanks-1:0][      AxiUserWidth-1:0] req_aw_user_o,
+  output logic [NumBanks-1:0][      AxiUserWidth-1:0] req_w_user_o,
+  input  logic [NumBanks-1:0][    ObiCfg.IdWidth-1:0] req_write_aid_i,
+  input  logic [NumBanks-1:0][AUserWidthAdjusted-1:0] req_write_auser_i,
+  input  logic [NumBanks-1:0][WUserWidthAdjusted-1:0] req_write_wuser_i,
+
+  output logic [NumBanks-1:0][        AxiIdWidth-1:0] req_ar_id_o,
+  output logic [NumBanks-1:0][      AxiUserWidth-1:0] req_ar_user_o,
+  input  logic [NumBanks-1:0][    ObiCfg.IdWidth-1:0] req_read_aid_i,
+  input  logic [NumBanks-1:0][AUserWidthAdjusted-1:0] req_read_auser_i,
+
+  output logic               [      AxiUserWidth-1:0] rsp_write_aw_user_o,
+  output logic               [      AxiUserWidth-1:0] rsp_write_w_user_o,
+  output logic [NumBanks-1:0]                         rsp_write_bank_strb_o,
+  output logic [NumBanks-1:0][    ObiCfg.IdWidth-1:0] rsp_write_rid_o,
+  output logic [NumBanks-1:0][RUserWidthAdjusted-1:0] rsp_write_ruser_o,
+  output logic                                        rsp_write_last_o,
+  output logic                                        rsp_write_hs_o,
+  input  logic               [      AxiUserWidth-1:0] rsp_b_user_i,
+
+  output logic               [      AxiUserWidth-1:0] rsp_read_ar_user_o,
+  output logic [NumBanks-1:0]                         rsp_read_size_enable_o,
+  output logic [NumBanks-1:0][    ObiCfg.IdWidth-1:0] rsp_read_rid_o,
+  output logic [NumBanks-1:0][RUserWidthAdjusted-1:0] rsp_read_ruser_o,
+  input  logic               [      AxiUserWidth-1:0] rsp_r_user_i
 );
-
-  typedef logic [ObiCfg.AddrWidth-1:0]   addr_t;
-  typedef logic [ObiCfg.DataWidth-1:0]   data_t;
-  typedef logic [ObiCfg.DataWidth/8-1:0] strb_t;
-  typedef logic [AxiIdWidth-1:0]         id_t;
-
-  // Kept between the beats of a burst.
   typedef struct packed {
-    addr_t          addr;
-    id_t            id;
-    axi_pkg::size_t size;
-  } burst_t;
-
-  // Needed to build the R response of a beat.
-  typedef struct packed {
-    id_t  id;
-    logic last;
-  } rd_meta_t;
-
-  // Needed to build the B response of a burst.
-  typedef struct packed {
-    id_t  id;
-    logic last;
-    logic strb; // beat writes at least one byte
-  } wr_meta_t;
-
-  typedef struct packed {
-    addr_t addr;
-    data_t wdata;
-    strb_t strb;
-    logic  we;
-  } mem_req_t;
-
-  typedef struct packed {
-    data_t data;
-    logic  err;
-  } mem_rsp_t;
+    logic [AxiIdWidth-1:0] atop_id;
+    logic                  lock;
+    logic [5:0]            atop;
+  } tmp_atop_t;
 
   axi_req_t axi_read_req, axi_write_req;
   axi_rsp_t axi_read_rsp, axi_write_rsp;
 
-  obi_req_t [1:0] obi_reqs; // 0: read, 1: write
-  obi_rsp_t [1:0] obi_rsps;
+  localparam int unsigned IdRuserWidth = ObiCfg.IdWidth+ObiCfg.OptionalCfg.RUserWidth;
+
+  logic            [2*NumBanks-1:0]                         bank_mem_req;
+  logic            [2*NumBanks-1:0]                         bank_mem_gnt;
+  logic            [2*NumBanks-1:0][      AxiAddrWidth-1:0] bank_mem_addr;
+  logic            [2*NumBanks-1:0][  ObiCfg.DataWidth-1:0] bank_mem_wdata;
+  logic            [2*NumBanks-1:0][ObiCfg.DataWidth/8-1:0] bank_mem_strb;
+  axi_pkg::atop_t  [2*NumBanks-1:0]                         bank_mem_atop;
+  logic            [2*NumBanks-1:0]                         bank_mem_lock;
+  logic            [2*NumBanks-1:0][        AxiIdWidth-1:0] bank_mem_id;
+  logic            [2*NumBanks-1:0][      AxiUserWidth-1:0] bank_mem_user;
+  logic            [2*NumBanks-1:0]                         bank_mem_we;
+  axi_pkg::cache_t [2*NumBanks-1:0]                         bank_mem_cache;
+  axi_pkg::prot_t  [2*NumBanks-1:0]                         bank_mem_prot;
+  logic            [2*NumBanks-1:0]                         bank_mem_rvalid;
+  logic            [2*NumBanks-1:0][  ObiCfg.DataWidth-1:0] bank_mem_rdata;
+  logic            [2*NumBanks-1:0]                         bank_mem_err;
+  logic            [2*NumBanks-1:0]                         bank_mem_exokay;
+  logic            [2*NumBanks-1:0][      IdRuserWidth-1:0] bank_mem_ruser;
+
+  logic [2*NumBanks-1:0][  IdRuserWidth-1:0] rsp_ruser;
+  logic [  NumBanks-1:0][2*AxiUserWidth-1:0] tmp_write_user;
+
+  obi_req_t [2*NumBanks-1:0] obi_reqs;
+  obi_rsp_t [2*NumBanks-1:0] obi_rsps;
+
+  obi_pkg::atop_t [2*NumBanks-1:0] obi_atop;
 
   axi_demux_simple #(
     .AxiIdWidth  ( AxiIdWidth ),
@@ -107,364 +134,203 @@ module axi_to_obi #(
     .mst_resps_i    ( {axi_write_rsp, axi_read_rsp} )
   );
 
-  // ---------
-  // Reads
-  // ---------
-  burst_t        rd_burst_d, rd_burst_q;
-  axi_pkg::len_t r_cnt_d,    r_cnt_q;
-  addr_t         rd_addr;
-  logic          rd_last, rd_valid, rd_ready, ar_ready;
+  axi_to_detailed_mem_user #(
+    .axi_req_t   ( axi_req_t ),
+    .axi_resp_t  ( axi_rsp_t ),
+    .AddrWidth   ( AxiAddrWidth ),
+    .DataWidth   ( AxiDataWidth ),
+    .IdWidth     ( AxiIdWidth   ),
+    .UserWidth   ( AxiUserWidth ),
+    .NumBanks    ( NumBanks     ),
+    .BufDepth    ( MaxTrans     ),
+    .HideStrb    ( 1'b1         ),
+    .OutFifoDepth( 2            ),
+    .PropagateWUser ( 1'b0      ),
+    .RUserExtra    (IdRuserWidth)
+  ) i_axi_to_mem_read (
+    .clk_i,
+    .rst_ni,
 
-  // Handle reads: one beat per cycle, the AR is accepted with its first beat.
-  always_comb begin : proc_read
-    ar_ready   = 1'b0;
-    rd_burst_d = rd_burst_q;
-    r_cnt_d    = r_cnt_q;
-    rd_addr    = '0;
-    rd_last    = 1'b0;
-    rd_valid   = 1'b0;
-    // Handle R burst in progress.
-    if (r_cnt_q > '0) begin
-      rd_addr  = rd_burst_q.addr + axi_pkg::num_bytes(rd_burst_q.size);
-      rd_last  = (r_cnt_q == 8'd1);
-      rd_valid = 1'b1;
-      if (rd_ready) begin
-        r_cnt_d--;
-        rd_burst_d.addr = rd_addr;
-      end
-    // Handle new AR if there is one.
-    end else if (axi_read_req.ar_valid) begin
-      rd_burst_d = '{
-        addr: addr_t'(axi_pkg::aligned_addr(axi_read_req.ar.addr, axi_read_req.ar.size)),
-        id:   axi_read_req.ar.id,
-        size: axi_read_req.ar.size
-      };
-      rd_addr  = axi_read_req.ar.addr;
-      rd_last  = (axi_read_req.ar.len == '0);
-      rd_valid = 1'b1;
-      if (rd_ready) begin
-        r_cnt_d  = axi_read_req.ar.len;
-        ar_ready = 1'b1;
-      end
+    .busy_o      (),
+
+    .axi_req_i   ( axi_read_req ),
+    .axi_resp_o  ( axi_read_rsp ),
+
+    .mem_req_o   ( bank_mem_req   [NumBanks-1:0] ),
+    .mem_gnt_i   ( bank_mem_gnt   [NumBanks-1:0] ),
+    .mem_addr_o  ( bank_mem_addr  [NumBanks-1:0] ),
+    .mem_wdata_o ( bank_mem_wdata [NumBanks-1:0] ),
+    .mem_strb_o  ( bank_mem_strb  [NumBanks-1:0] ),
+    .mem_atop_o  ( bank_mem_atop  [NumBanks-1:0] ),
+    .mem_lock_o  ( bank_mem_lock  [NumBanks-1:0] ),
+    .mem_we_o    (), // bank_mem_we    [NumBanks-1:0] ),
+    .mem_id_o    ( req_ar_id_o ), // bank_mem_id    [NumBanks-1:0] ),
+    .mem_user_o  ( req_ar_user_o ), // bank_mem_user  [NumBanks-1:0] ),
+    .mem_cache_o ( bank_mem_cache [NumBanks-1:0] ),
+    .mem_prot_o  ( bank_mem_prot  [NumBanks-1:0] ),
+    .mem_qos_o   (),
+    .mem_region_o(),
+    .mem_rvalid_i( bank_mem_rvalid[NumBanks-1:0] ),
+    .mem_rdata_i ( bank_mem_rdata [NumBanks-1:0] ),
+    .mem_err_i   ( bank_mem_err   [NumBanks-1:0] ),
+    .mem_exokay_i( bank_mem_exokay[NumBanks-1:0] ),
+    .mem_ruser_i ( bank_mem_ruser [NumBanks-1:0] ),
+
+    .ruser_req_user_o       ( rsp_read_ar_user_o ),
+    .ruser_req_bank_strb_o  (),
+    .ruser_req_size_enable_o( rsp_read_size_enable_o ),
+    .ruser_rsp_extra_o      ( rsp_ruser[NumBanks-1:0] ),
+    .ruser_req_write_o      (),
+    .ruser_req_last_o       (),
+    .ruser_rsp_hs_o         (),
+    .ruser_i                ( rsp_r_user_i )
+  );
+  assign bank_mem_we [NumBanks-1:0] = '0;
+  assign bank_mem_id [NumBanks-1:0] = req_read_aid_i;
+  assign bank_mem_user [NumBanks-1:0] = req_read_auser_i;
+
+  axi_to_detailed_mem_user #(
+    .axi_req_t   ( axi_req_t    ),
+    .axi_resp_t  ( axi_rsp_t    ),
+    .AddrWidth   ( AxiAddrWidth ),
+    .DataWidth   ( AxiDataWidth ),
+    .IdWidth     ( AxiIdWidth   ),
+    .UserWidth   ( AxiUserWidth ),
+    .NumBanks    ( NumBanks     ),
+    .BufDepth    ( MaxTrans     ),
+    .HideStrb    ( 1'b1         ),
+    .OutFifoDepth( 2            ),
+    .PropagateWUser(1'b1),
+    .RUserExtra    (IdRuserWidth)
+  ) i_axi_to_mem_write (
+    .clk_i,
+    .rst_ni,
+
+    .busy_o      (),
+
+    .axi_req_i   ( axi_write_req ),
+    .axi_resp_o  ( axi_write_rsp ),
+
+    .mem_req_o   ( bank_mem_req   [2*NumBanks-1:NumBanks] ),
+    .mem_gnt_i   ( bank_mem_gnt   [2*NumBanks-1:NumBanks] ),
+    .mem_addr_o  ( bank_mem_addr  [2*NumBanks-1:NumBanks] ),
+    .mem_wdata_o ( bank_mem_wdata [2*NumBanks-1:NumBanks] ),
+    .mem_strb_o  ( bank_mem_strb  [2*NumBanks-1:NumBanks] ),
+    .mem_atop_o  ( bank_mem_atop  [2*NumBanks-1:NumBanks] ),
+    .mem_lock_o  ( bank_mem_lock  [2*NumBanks-1:NumBanks] ),
+    .mem_we_o    (), // bank_mem_we    [2*NumBanks-1:NumBanks] ),
+    .mem_id_o    ( req_aw_id_o ), // bank_mem_id    [2*NumBanks-1:NumBanks] ),
+    .mem_user_o  ( tmp_write_user ), // bank_mem_user  [2*NumBanks-1:NumBanks] ),
+    .mem_cache_o ( bank_mem_cache [2*NumBanks-1:NumBanks] ),
+    .mem_prot_o  ( bank_mem_prot  [2*NumBanks-1:NumBanks] ),
+    .mem_qos_o   (),
+    .mem_region_o(),
+    .mem_rvalid_i( bank_mem_rvalid[2*NumBanks-1:NumBanks] ),
+    .mem_rdata_i ( bank_mem_rdata [2*NumBanks-1:NumBanks] ),
+    .mem_err_i   ( bank_mem_err   [2*NumBanks-1:NumBanks] ),
+    .mem_exokay_i( bank_mem_exokay[2*NumBanks-1:NumBanks] ),
+    .mem_ruser_i ( bank_mem_ruser [2*NumBanks-1:NumBanks] ),
+
+    .ruser_req_user_o       ( {rsp_write_w_user_o, rsp_write_aw_user_o} ),
+    .ruser_req_bank_strb_o  ( rsp_write_bank_strb_o ),
+    .ruser_req_size_enable_o(),
+    .ruser_rsp_extra_o      ( rsp_ruser[2*NumBanks-1:NumBanks] ),
+    .ruser_req_write_o      (),
+    .ruser_req_last_o       ( rsp_write_last_o ),
+    .ruser_rsp_hs_o         ( rsp_write_hs_o ),
+    .ruser_i                ( rsp_b_user_i )
+  );
+  assign bank_mem_we [2*NumBanks-1:NumBanks] = {NumBanks{1'b1}};
+  assign bank_mem_id    [2*NumBanks-1:NumBanks] = req_write_aid_i;
+  assign bank_mem_user  [2*NumBanks-1:NumBanks] = req_write_auser_i;
+
+  for (genvar i = 0; i < NumBanks; i++) begin : gen_user_rid
+    assign req_w_user_o[i] = tmp_write_user[i][2*AxiUserWidth-1:AxiUserWidth];
+    assign req_aw_user_o[i] = tmp_write_user[i][AxiUserWidth-1:0];
+    assign rsp_read_rid_o   [i] = rsp_ruser[         i][ObiCfg.IdWidth-1:0];
+    assign rsp_write_rid_o  [i] = rsp_ruser[NumBanks+i][ObiCfg.IdWidth-1:0];
+    if (ObiCfg.OptionalCfg.RUserWidth > 0) begin
+        assign rsp_read_ruser_o [i] = rsp_ruser[         i][IdRuserWidth-1:ObiCfg.IdWidth];
+        assign rsp_write_ruser_o[i] = rsp_ruser[NumBanks+i][IdRuserWidth-1:ObiCfg.IdWidth];
+    end else begin
+        assign rsp_read_ruser_o [i] = '0;
+        assign rsp_write_ruser_o[i] = '0;
     end
   end
 
-  `FFARN(rd_burst_q, rd_burst_d, '0, clk_i, rst_ni)
-  `FFARN(r_cnt_q, r_cnt_d, '0, clk_i, rst_ni)
-
-  logic     rd_meta_valid, rd_meta_ready, rd_meta_buf_valid, rd_meta_buf_ready;
-  logic     rd_m2s_req_valid, rd_m2s_req_ready, rd_m2s_rsp_valid, rd_m2s_rsp_ready;
-  rd_meta_t rd_meta_buf;
-  mem_rsp_t rd_m2s_rsp;
-
-  // Fork each beat to the meta data and the memory request.
-  stream_fork #(
-    .N_OUP ( 32'd2 )
-  ) i_rd_fork (
-    .clk_i,
-    .rst_ni,
-    .valid_i ( rd_valid                          ),
-    .ready_o ( rd_ready                          ),
-    .valid_o ({rd_meta_valid, rd_m2s_req_valid}),
-    .ready_i ({rd_meta_ready, rd_m2s_req_ready})
-  );
-
-  stream_fifo #(
-    .FALL_THROUGH ( 1'b1             ),
-    .DEPTH        ( 32'd1 + MaxTrans ),
-    .T            ( rd_meta_t        )
-  ) i_rd_meta_buf (
-    .clk_i,
-    .rst_ni,
-    .flush_i    ( 1'b0                                       ),
-    .testmode_i ( 1'b0                                       ),
-    .data_i     ( rd_meta_t'{id: rd_burst_d.id, last: rd_last} ),
-    .valid_i    ( rd_meta_valid                              ),
-    .ready_o    ( rd_meta_ready                              ),
-    .data_o     ( rd_meta_buf                                ),
-    .valid_o    ( rd_meta_buf_valid                          ),
-    .ready_i    ( rd_meta_buf_ready                          ),
-    .usage_o    ( /* unused */                               )
-  );
-
-  // Limit the outstanding requests to the response buffer (OBI has no rready).
-  mem_req_t rd_mem_req;
-  mem_rsp_t rd_mem_rsp;
-  logic     rd_mem_req_valid, rd_mem_req_ready, rd_mem_rvalid;
-
-  stream_to_mem #(
-    .mem_req_t  ( mem_req_t ),
-    .mem_resp_t ( mem_rsp_t ),
-    .BufDepth   ( MaxTrans  )
-  ) i_rd_stream_to_mem (
-    .clk_i,
-    .rst_ni,
-    .req_i            ( mem_req_t'{addr: rd_addr, wdata: '0, strb: '1, we: 1'b0} ),
-    .req_valid_i      ( rd_m2s_req_valid ),
-    .req_ready_o      ( rd_m2s_req_ready ),
-    .resp_o           ( rd_m2s_rsp       ),
-    .resp_valid_o     ( rd_m2s_rsp_valid ),
-    .resp_ready_i     ( rd_m2s_rsp_ready ),
-    .mem_req_o        ( rd_mem_req       ),
-    .mem_req_valid_o  ( rd_mem_req_valid ),
-    .mem_req_ready_i  ( rd_mem_req_ready ),
-    .mem_resp_i       ( rd_mem_rsp       ),
-    .mem_resp_valid_i ( rd_mem_rvalid    )
-  );
-
-  // Writes without strobe are held back and answered here.
-  mem_to_banks_detailed #(
-    .AddrWidth  ( ObiCfg.AddrWidth ),
-    .DataWidth  ( ObiCfg.DataWidth ),
-    .RUserWidth ( 1                ),
-    .NumBanks   ( 1                ),
-    .HideStrb   ( 1'b1             ),
-    .MaxTrans   ( MaxTrans         ),
-    .FifoDepth  ( 2                ),
-    .WUserWidth ( 1                )
-  ) i_rd_mem_to_banks (
-    .clk_i,
-    .rst_ni,
-    .req_i         ( rd_mem_req_valid       ),
-    .gnt_o         ( rd_mem_req_ready       ),
-    .addr_i        ( rd_mem_req.addr        ),
-    .wdata_i       ( rd_mem_req.wdata       ),
-    .strb_i        ( rd_mem_req.strb        ),
-    .wuser_i       ( 1'b0                       ),
-    .we_i          ( rd_mem_req.we          ),
-    .rvalid_o      ( rd_mem_rvalid          ),
-    .rdata_o       ( rd_mem_rsp.data        ),
-    .ruser_o       ( rd_mem_rsp.err         ),
-    .bank_req_o    ( obi_reqs[0].req        ),
-    .bank_gnt_i    ( obi_rsps[0].gnt        ),
-    .bank_addr_o   ( obi_reqs[0].a.addr     ),
-    .bank_wdata_o  ( obi_reqs[0].a.wdata    ),
-    .bank_strb_o   ( obi_reqs[0].a.be       ),
-    .bank_wuser_o  ( /* unused */               ),
-    .bank_we_o     ( obi_reqs[0].a.we       ),
-    .bank_rvalid_i ( obi_rsps[0].rvalid     ),
-    .bank_rdata_i  ( obi_rsps[0].r.rdata    ),
-    .bank_ruser_i  ( obi_rsps[0].r.err      )
-  );
-  assign obi_reqs[0].a.aid        = '0;
-  assign obi_reqs[0].a.a_optional = '0;
-
-  // Join memory read data and meta data into one R beat.
-  stream_join #(
-    .N_INP ( 32'd2 )
-  ) i_rd_join (
-    .inp_valid_i ({rd_m2s_rsp_valid, rd_meta_buf_valid}),
-    .inp_ready_o ({rd_m2s_rsp_ready, rd_meta_buf_ready}),
-    .oup_valid_o ( axi_read_rsp.r_valid                ),
-    .oup_ready_i ( axi_read_req.r_ready                )
-  );
-
-  assign axi_read_rsp.aw_ready = 1'b0;
-  assign axi_read_rsp.w_ready  = 1'b0;
-  assign axi_read_rsp.b_valid  = 1'b0;
-  assign axi_read_rsp.b        = '0;
-  assign axi_read_rsp.ar_ready = ar_ready;
-  assign axi_read_rsp.r        = '{
-    data: rd_m2s_rsp.data,
-    id:   rd_meta_buf.id,
-    last: rd_meta_buf.last,
-    resp: rd_m2s_rsp.err ? axi_pkg::RESP_SLVERR : axi_pkg::RESP_OKAY,
-    user: '0
-  };
-
-  // ---------
-  // Writes
-  // ---------
-  burst_t        wr_burst_d, wr_burst_q;
-  axi_pkg::len_t w_cnt_d,    w_cnt_q;
-  addr_t         wr_addr;
-  logic          wr_last, wr_valid, wr_ready, aw_ready, w_ready;
-
-  // Handle writes: one beat per W, the AW is accepted together with its first W.
-  always_comb begin : proc_write
-    aw_ready   = 1'b0;
-    w_ready    = 1'b0;
-    wr_burst_d = wr_burst_q;
-    w_cnt_d    = w_cnt_q;
-    wr_addr    = '0;
-    wr_last    = 1'b0;
-    wr_valid   = 1'b0;
-    // Handle W bursts in progress.
-    if (w_cnt_q > '0) begin
-      wr_addr = wr_burst_q.addr + axi_pkg::num_bytes(wr_burst_q.size);
-      wr_last = (w_cnt_q == 8'd1);
-      if (axi_write_req.w_valid) begin
-        wr_valid = 1'b1;
-        if (wr_ready) begin
-          w_ready = 1'b1;
-          w_cnt_d--;
-          wr_burst_d.addr = wr_addr;
+  if (ObiCfg.OptionalCfg.UseAtop) begin : gen_atop
+    for (genvar i = 0; i < 2*NumBanks; i++) begin : gen_atop_banks
+      always_comb begin : proc_atop_translate
+        obi_atop[i] = obi_pkg::ATOPNONE;
+        if (bank_mem_lock[i]) begin
+          obi_atop[i] = bank_mem_we[i] ? obi_pkg::ATOPSC : obi_pkg::ATOPLR;
+        end else if (bank_mem_atop[i] == axi_pkg::ATOP_ATOMICSWAP) begin
+          obi_atop[i] = obi_pkg::AMOSWAP;
+        end else if (bank_mem_atop[i] != '0) begin
+          case (bank_mem_atop[i][2:0])
+            axi_pkg::ATOP_ADD: obi_atop[i] = obi_pkg::AMOADD;
+            axi_pkg::ATOP_EOR: obi_atop[i] = obi_pkg::AMOXOR;
+            axi_pkg::ATOP_CLR: obi_atop[i] = obi_pkg::AMOAND;
+            axi_pkg::ATOP_SET: obi_atop[i] = obi_pkg::AMOOR;
+            axi_pkg::ATOP_SMIN: obi_atop[i] = obi_pkg::AMOMIN;
+            axi_pkg::ATOP_SMAX: obi_atop[i] = obi_pkg::AMOMAX;
+            axi_pkg::ATOP_UMIN: obi_atop[i] = obi_pkg::AMOMINU;
+            axi_pkg::ATOP_UMAX: obi_atop[i] = obi_pkg::AMOMAXU;
+            default: ;
+          endcase
         end
       end
-    // Handle new AW if there is one.
-    end else if (axi_write_req.aw_valid && axi_write_req.w_valid) begin
-      wr_burst_d = '{
-        addr: addr_t'(axi_pkg::aligned_addr(axi_write_req.aw.addr, axi_write_req.aw.size)),
-        id:   axi_write_req.aw.id,
-        size: axi_write_req.aw.size
-      };
-      wr_addr  = axi_write_req.aw.addr;
-      wr_last  = (axi_write_req.aw.len == '0);
-      wr_valid = 1'b1;
-      if (wr_ready) begin
-        w_cnt_d  = axi_write_req.aw.len;
-        aw_ready = 1'b1;
-        w_ready  = 1'b1;
+    end
+  end else begin : gen_tie_atop
+    assign obi_atop = '0;
+  end
+
+  for (genvar i = 0; i < 2*NumBanks; i++) begin : gen_obi_bank_assign
+    assign obi_reqs[i].req     = bank_mem_req[i];
+    assign bank_mem_gnt[i]     = obi_rsps[i].gnt;
+    assign obi_reqs[i].a.addr  = bank_mem_addr[i];
+    if (ObiCfg.OptionalCfg.UseAtop) begin : gen_obi_bank_assign_atop
+      assign obi_reqs[i].a.a_optional.atop = obi_atop[i];
+      assign obi_reqs[i].a.wdata = (obi_atop[i] == obi_pkg::AMOAND) ?
+                                   ~bank_mem_wdata[i] : bank_mem_wdata[i];
+      assign bank_mem_exokay[i] = obi_rsps[i].r.r_optional.exokay;
+    end else begin : gen_obi_bank_tie_atop
+      assign obi_reqs[i].a.wdata = bank_mem_wdata[i];
+      assign bank_mem_exokay[i] = '0;
+    end
+    assign obi_reqs[i].a.be    = bank_mem_strb[i];
+    assign obi_reqs[i].a.we    = bank_mem_we[i];
+    assign bank_mem_rvalid[i]  = obi_rsps[i].rvalid;
+    assign bank_mem_rdata[i]   = obi_rsps[i].r.rdata;
+    assign bank_mem_err[i]     = obi_rsps[i].r.err;
+    assign bank_mem_ruser[i][ObiCfg.IdWidth-1:0] = obi_rsps[i].r.rid;
+    if (ObiCfg.OptionalCfg.RUserWidth) begin : gen_ruser
+      assign bank_mem_ruser[i][IdRuserWidth-1:ObiCfg.IdWidth] = obi_rsps[i].r.r_optional.ruser;
+    end
+    if (ObiCfg.OptionalCfg.UseProt) begin : gen_obi_bank_assign_prot
+      assign obi_reqs[i].a.a_optional.prot[0] = ~bank_mem_prot[i][2];
+      assign obi_reqs[i].a.a_optional.prot[1] = ~bank_mem_prot[i][0];
+      assign obi_reqs[i].a.a_optional.prot[2] = ~bank_mem_prot[i][0];
+    end
+    if (ObiCfg.OptionalCfg.UseMemtype) begin : gen_obi_bank_assign_memtype
+      assign obi_reqs[i].a.a_optional.memtype[0] = bank_mem_cache[i][0];
+      assign obi_reqs[i].a.a_optional.memtype[1] = ~bank_mem_cache[i][1];
+    end
+    assign obi_reqs[i].a.aid = bank_mem_id[i];
+    if (i < NumBanks) begin : gen_bank_auser
+      if (ObiCfg.OptionalCfg.AUserWidth) begin : gen_auser
+        assign obi_reqs[i].a.a_optional.auser = req_read_auser_i;
+      end
+    end else begin : gen_bank_awuser
+      if (ObiCfg.OptionalCfg.AUserWidth) begin : gen_auser
+        assign obi_reqs[i].a.a_optional.auser = req_write_auser_i;
+      end
+      if (ObiCfg.OptionalCfg.WUserWidth) begin : gen_wuser
+        assign obi_reqs[i].a.a_optional.wuser = req_write_wuser_i;
       end
     end
   end
 
-  `FFARN(wr_burst_q, wr_burst_d, '0, clk_i, rst_ni)
-  `FFARN(w_cnt_q, w_cnt_d, '0, clk_i, rst_ni)
-
-  logic     wr_meta_valid, wr_meta_ready, wr_meta_buf_valid, wr_meta_buf_ready;
-  logic     wr_m2s_req_valid, wr_m2s_req_ready, wr_m2s_rsp_valid, wr_m2s_rsp_ready;
-  logic     wr_join_valid, wr_join_ready;
-  wr_meta_t wr_meta_buf;
-  mem_rsp_t wr_m2s_rsp;
-
-  stream_fork #(
-    .N_OUP ( 32'd2 )
-  ) i_wr_fork (
-    .clk_i,
-    .rst_ni,
-    .valid_i ( wr_valid                          ),
-    .ready_o ( wr_ready                          ),
-    .valid_o ({wr_meta_valid, wr_m2s_req_valid}),
-    .ready_i ({wr_meta_ready, wr_m2s_req_ready})
-  );
-
-  stream_fifo #(
-    .FALL_THROUGH ( 1'b1             ),
-    .DEPTH        ( 32'd1 + MaxTrans ),
-    .T            ( wr_meta_t        )
-  ) i_wr_meta_buf (
-    .clk_i,
-    .rst_ni,
-    .flush_i    ( 1'b0              ),
-    .testmode_i ( 1'b0              ),
-    .data_i     ( wr_meta_t'{id: wr_burst_d.id, last: wr_last,
-                             strb: |axi_write_req.w.strb} ),
-    .valid_i    ( wr_meta_valid     ),
-    .ready_o    ( wr_meta_ready     ),
-    .data_o     ( wr_meta_buf       ),
-    .valid_o    ( wr_meta_buf_valid ),
-    .ready_i    ( wr_meta_buf_ready ),
-    .usage_o    ( /* unused */      )
-  );
-
-  // Limit the outstanding requests to the response buffer (OBI has no rready).
-  mem_req_t wr_mem_req;
-  mem_rsp_t wr_mem_rsp;
-  logic     wr_mem_req_valid, wr_mem_req_ready, wr_mem_rvalid;
-
-  stream_to_mem #(
-    .mem_req_t  ( mem_req_t ),
-    .mem_resp_t ( mem_rsp_t ),
-    .BufDepth   ( MaxTrans  )
-  ) i_wr_stream_to_mem (
-    .clk_i,
-    .rst_ni,
-    .req_i            ( mem_req_t'{addr: wr_addr, wdata: axi_write_req.w.data,
-                                     strb: axi_write_req.w.strb, we: 1'b1} ),
-    .req_valid_i      ( wr_m2s_req_valid ),
-    .req_ready_o      ( wr_m2s_req_ready ),
-    .resp_o           ( wr_m2s_rsp       ),
-    .resp_valid_o     ( wr_m2s_rsp_valid ),
-    .resp_ready_i     ( wr_m2s_rsp_ready ),
-    .mem_req_o        ( wr_mem_req       ),
-    .mem_req_valid_o  ( wr_mem_req_valid ),
-    .mem_req_ready_i  ( wr_mem_req_ready ),
-    .mem_resp_i       ( wr_mem_rsp       ),
-    .mem_resp_valid_i ( wr_mem_rvalid    )
-  );
-
-  // Writes without strobe are held back and answered here.
-  mem_to_banks_detailed #(
-    .AddrWidth  ( ObiCfg.AddrWidth ),
-    .DataWidth  ( ObiCfg.DataWidth ),
-    .RUserWidth ( 1                ),
-    .NumBanks   ( 1                ),
-    .HideStrb   ( 1'b1             ),
-    .MaxTrans   ( MaxTrans         ),
-    .FifoDepth  ( 2                ),
-    .WUserWidth ( 1                )
-  ) i_wr_mem_to_banks (
-    .clk_i,
-    .rst_ni,
-    .req_i         ( wr_mem_req_valid       ),
-    .gnt_o         ( wr_mem_req_ready       ),
-    .addr_i        ( wr_mem_req.addr        ),
-    .wdata_i       ( wr_mem_req.wdata       ),
-    .strb_i        ( wr_mem_req.strb        ),
-    .wuser_i       ( 1'b0                       ),
-    .we_i          ( wr_mem_req.we          ),
-    .rvalid_o      ( wr_mem_rvalid          ),
-    .rdata_o       ( wr_mem_rsp.data        ),
-    .ruser_o       ( wr_mem_rsp.err         ),
-    .bank_req_o    ( obi_reqs[1].req        ),
-    .bank_gnt_i    ( obi_rsps[1].gnt        ),
-    .bank_addr_o   ( obi_reqs[1].a.addr     ),
-    .bank_wdata_o  ( obi_reqs[1].a.wdata    ),
-    .bank_strb_o   ( obi_reqs[1].a.be       ),
-    .bank_wuser_o  ( /* unused */               ),
-    .bank_we_o     ( obi_reqs[1].a.we       ),
-    .bank_rvalid_i ( obi_rsps[1].rvalid     ),
-    .bank_rdata_i  ( obi_rsps[1].r.rdata    ),
-    .bank_ruser_i  ( obi_rsps[1].r.err      )
-  );
-  assign obi_reqs[1].a.aid        = '0;
-  assign obi_reqs[1].a.a_optional = '0;
-
-  stream_join #(
-    .N_INP ( 32'd2 )
-  ) i_wr_join (
-    .inp_valid_i ({wr_m2s_rsp_valid, wr_meta_buf_valid}),
-    .inp_ready_o ({wr_m2s_rsp_ready, wr_meta_buf_ready}),
-    .oup_valid_o ( wr_join_valid                       ),
-    .oup_ready_i ( wr_join_ready                       )
-  );
-
-  // Only the last beat of a burst answers on B, earlier beats are dropped here.
-  assign axi_write_rsp.b_valid = wr_join_valid & wr_meta_buf.last;
-  assign wr_join_ready         = wr_meta_buf.last ? axi_write_req.b_ready : 1'b1;
-
-  // Accumulate write errors for a single B response. Beats without strobe are
-  // not sent to OBI and their error is ignored.
-  logic resp_b_err, next_collect_b_err;
-  logic collect_b_err_d, collect_b_err_q;
-
-  assign resp_b_err         = wr_m2s_rsp.err & wr_meta_buf.strb;
-  assign next_collect_b_err = collect_b_err_q | resp_b_err;
-
-  always_comb begin
-    collect_b_err_d = collect_b_err_q;
-    if (wr_join_valid && wr_join_ready) begin
-      collect_b_err_d = wr_meta_buf.last ? 1'b0 : next_collect_b_err;
-    end
-  end
-
-  `FFARN(collect_b_err_q, collect_b_err_d, '0, clk_i, rst_ni)
-
-  assign axi_write_rsp.aw_ready = aw_ready;
-  assign axi_write_rsp.w_ready  = w_ready;
-  assign axi_write_rsp.b        = '{
-    id:   wr_meta_buf.id,
-    resp: next_collect_b_err ? axi_pkg::RESP_SLVERR : axi_pkg::RESP_OKAY,
-    user: '0
-  };
-  assign axi_write_rsp.ar_ready = 1'b0;
-  assign axi_write_rsp.r_valid  = 1'b0;
-  assign axi_write_rsp.r        = '0;
-
-  // ---------
-  // OBI port
-  // ---------
   obi_mux #(
     .MgrPortObiCfg      ( ObiCfg       ),
     .SbrPortObiCfg      ( ObiCfg       ),
@@ -474,10 +340,10 @@ module axi_to_obi #(
     .sbr_port_r_chan_t  ( obi_r_chan_t ),
     .mgr_port_obi_req_t ( obi_req_t    ),
     .mgr_port_obi_rsp_t ( obi_rsp_t    ),
-    .NumSbrPorts        ( 2            ),
+    .NumSbrPorts        ( 2*NumBanks   ),
     .NumMaxTrans        ( MaxTrans     ),
     .UseIdForRouting    ( 1'b0         )
-  ) i_mux (
+  ) i_mux_banks (
     .clk_i,
     .rst_ni,
     .testmode_i,
@@ -487,40 +353,4 @@ module axi_to_obi #(
     .mgr_port_rsp_i ( obi_rsp_i )
   );
 
-  // pragma translate_off
-  `ifndef SYNTHESIS
-  `ifndef VERILATOR
-    initial begin : proc_assert
-      assert (ObiCfg.OptionalCfg == '0) else
-          $fatal(1, "OBI optional signals are not supported!");
-      assert (!ObiCfg.UseRReady) else $fatal(1, "OBI rready is not supported!");
-      assert (ObiCfg.AddrWidth == $bits(axi_req_i.aw.addr)) else
-          $fatal(1, "OBI AddrWidth has to match axi_req_i.aw.addr!");
-      assert (ObiCfg.DataWidth == $bits(axi_req_i.w.data)) else
-          $fatal(1, "OBI DataWidth has to match axi_req_i.w.data!");
-      assert (AxiIdWidth == $bits(axi_req_i.aw.id)) else
-          $fatal(1, "AxiIdWidth has to match axi_req_i.aw.id!");
-      assert (MaxTrans > 32'd0) else $fatal(1, "MaxTrans has to be greater than 0!");
-    end
-    default disable iff (!rst_ni);
-    assume property (@(posedge clk_i)
-        axi_req_i.ar_valid && !axi_rsp_o.ar_ready |=> $stable(axi_req_i.ar))
-      else $error("AR must remain stable until handshake has happened!");
-    assume property (@(posedge clk_i)
-        axi_req_i.aw_valid && !axi_rsp_o.aw_ready |=> $stable(axi_req_i.aw))
-      else $error("AW must remain stable until handshake has happened!");
-    assume property (@(posedge clk_i)
-        axi_req_i.w_valid && !axi_rsp_o.w_ready |=> $stable(axi_req_i.w))
-      else $error("W must remain stable until handshake has happened!");
-    assert property (@(posedge clk_i) axi_req_i.ar_valid && axi_req_i.ar.len > 0 |->
-        axi_req_i.ar.burst == axi_pkg::BURST_INCR)
-      else $error("Non-incrementing bursts are not supported!");
-    assert property (@(posedge clk_i) axi_req_i.aw_valid && axi_req_i.aw.len > 0 |->
-        axi_req_i.aw.burst == axi_pkg::BURST_INCR)
-      else $error("Non-incrementing bursts are not supported!");
-    assert property (@(posedge clk_i) axi_req_i.aw_valid |-> axi_req_i.aw.atop == '0)
-      else $error("ATOPs are not supported!");
-  `endif
-  `endif
-  // pragma translate_on
 endmodule

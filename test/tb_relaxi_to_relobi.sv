@@ -46,7 +46,14 @@ module tb_relaxi_to_relobi #(
   ) i_ref (
     .clk_i(clk), .rst_ni(rst_n), .testmode_i(1'b0),
     .axi_req_i(axi_req[0]), .axi_rsp_o(axi_rsp[0]), .obi_req_o(obi_req[0]),
-    .obi_rsp_i(obi_rsp[0]));
+    .obi_rsp_i(obi_rsp[0]),
+    .req_aw_id_o(), .req_aw_user_o(), .req_w_user_o(),
+    .req_write_aid_i('0), .req_write_auser_i('0), .req_write_wuser_i('0),
+    .req_ar_id_o(), .req_ar_user_o(), .req_read_aid_i('0), .req_read_auser_i('0),
+    .rsp_write_aw_user_o(), .rsp_write_w_user_o(), .rsp_write_bank_strb_o(),
+    .rsp_write_rid_o(), .rsp_write_ruser_o(), .rsp_write_last_o(), .rsp_write_hs_o(),
+    .rsp_b_user_i('0), .rsp_read_ar_user_o(), .rsp_read_size_enable_o(), .rsp_read_rid_o(),
+    .rsp_read_ruser_o(), .rsp_r_user_i('0));
 
   rel_req_t rel_axi_req, rel_axi_req_f;
   rel_rsp_t rel_axi_rsp;
